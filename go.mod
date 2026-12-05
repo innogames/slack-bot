@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/alicebob/miniredis/v2 v2.37.0
 	github.com/andygrunwald/go-jira v1.17.0
-	github.com/bndr/gojenkins v1.2.0
+	github.com/bndr/gojenkins v1.3.0
 	github.com/gfleury/go-bitbucket-v1 v0.0.0-20240917142304-df385efaac68
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/google/go-github v17.0.0+incompatible

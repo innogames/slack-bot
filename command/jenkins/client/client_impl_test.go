@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/bndr/gojenkins"
+	"github.com/innogames/slack-bot/v2/bot/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -72,7 +73,14 @@ func TestBuildMultibranchJob(t *testing.T) {
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests = append(requests, fmt.Sprintf("%s %s", r.Method, r.URL.EscapedPath()))
 
+		if r.URL.Path == "/crumbIssuer/api/json" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{"crumbRequestField":"Jenkins-Crumb","crumb":"crumb-value"}`)
+			return
+		}
+
 		if r.Method == http.MethodPost {
+			assert.Equal(t, "crumb-value", r.Header.Get("Jenkins-Crumb"))
 			assert.NoError(t, r.ParseForm())
 			assert.Equal(t, "bar", r.Form.Get("foo"))
 			w.Header().Set("Location", server.URL+"/queue/item/42/")
@@ -100,7 +108,39 @@ func TestBuildMultibranchJob(t *testing.T) {
 		"GET /job/deployer/job/feature%2Ffoo/api/json",
 		"GET /job/deployer/job/feature%2Ffoo/api/json",
 		"GET /job/deployer/job/feature%2Ffoo/api/json",
-		"GET /crumbIssuer/api/json/api/json",
+		"GET /crumbIssuer/api/json",
 		"POST /job/deployer/job/feature%2Ffoo/buildWithParameters",
 	}, requests)
+}
+
+// Jenkins binds the CSRF crumb to the web session: with password auth the POST needs both, the crumb and the session cookie.
+func TestBuildJobSendsCrumbSessionCookie(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/crumbIssuer/api/json":
+			http.SetCookie(w, &http.Cookie{Name: "JSESSIONID", Value: "session-1", Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{"crumbRequestField":"Jenkins-Crumb","crumb":"crumb-value"}`)
+		case r.Method == http.MethodPost:
+			cookie, err := r.Cookie("JSESSIONID")
+			if err != nil || cookie.Value != "session-1" || r.Header.Get("Jenkins-Crumb") != "crumb-value" {
+				http.Error(w, "No valid crumb was included in the request", http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Location", server.URL+"/queue/item/42/")
+			w.WriteHeader(http.StatusCreated)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{}`)
+		}
+	}))
+	defer server.Close()
+
+	jenkins, err := GetClient(config.Jenkins{Host: server.URL, Username: "user", Password: "password"})
+	require.NoError(t, err)
+
+	queueID, err := jenkins.BuildJob(context.Background(), "deployer", nil)
+	require.NoError(t, err)
+	assert.Equal(t, int64(42), queueID)
 }
