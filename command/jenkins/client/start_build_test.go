@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -76,6 +77,50 @@ func TestStartBuild(t *testing.T) {
 		expected := "<@user123> *FAILURE:* testJob #1233 took 3m0s: <https://jenkins.example.com/job/test/12/|Build> <https://jenkins.example.com/job/test/12/console|Console>\nRetry the build by using `retry build testJob #1233`"
 
 		assert.Equal(t, expected, actual)
+	})
+}
+
+func TestStartJob(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("follows the own queue item", func(t *testing.T) {
+		server := spawnJenkinsServer()
+		defer server.Close()
+
+		client, err := GetClient(config.Jenkins{Host: server.URL})
+		require.NoError(t, err)
+
+		build, err := startJob(ctx, client, "testJob", Parameters{})
+		require.NoError(t, err)
+		assert.Equal(t, int64(43), build.GetBuildNumber())
+	})
+
+	t.Run("cancelled queue item", func(t *testing.T) {
+		server := spawnJenkinsServerWithOptions(fakeJenkinsOptions{
+			queueItem: `{"id":7,"cancelled":true}`,
+		})
+		defer server.Close()
+
+		client, err := GetClient(config.Jenkins{Host: server.URL})
+		require.NoError(t, err)
+
+		build, err := startJob(ctx, client, "testJob", Parameters{})
+		require.EqualError(t, err, "queue item 7 was cancelled")
+		assert.Nil(t, build)
+	})
+
+	t.Run("job already queued", func(t *testing.T) {
+		server := spawnJenkinsServerWithOptions(fakeJenkinsOptions{
+			inQueue: true,
+		})
+		defer server.Close()
+
+		client, err := GetClient(config.Jenkins{Host: server.URL})
+		require.NoError(t, err)
+
+		build, err := startJob(ctx, client, "testJob", Parameters{})
+		require.NoError(t, err)
+		assert.Equal(t, int64(43), build.GetBuildNumber())
 	})
 }
 
@@ -166,9 +211,23 @@ func TestSendBuildStartedMessage(t *testing.T) {
 	assert.Empty(t, msgTimestamp)
 }
 
+type fakeJenkinsOptions struct {
+	// queueItem is the JSON response of the queue item created by the build trigger
+	queueItem string
+	// inQueue simulates a job which is already queued: gojenkins does not trigger it again and returns queue ID 0
+	inQueue bool
+}
+
 func spawnJenkinsServer() *httptest.Server {
+	return spawnJenkinsServerWithOptions(fakeJenkinsOptions{
+		queueItem: `{"id":7,"executable":{"number":43,"url":"/job/testJob/43/"}}`,
+	})
+}
+
+func spawnJenkinsServerWithOptions(options fakeJenkinsOptions) *httptest.Server {
 	mux := http.NewServeMux()
 
+	var mu sync.Mutex
 	buildNumber := 42
 
 	// test connection - Jenkins API root endpoint
@@ -178,12 +237,22 @@ func spawnJenkinsServer() *httptest.Server {
 	})
 
 	mux.HandleFunc("/job/testJob/api/json", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+
 		job := gojenkins.JobResponse{}
 		job.Name = "testJob"
 		job.URL = "http://" + r.Host + "/job/testJob/"
+		job.InQueue = options.inQueue
 		job.LastBuild = gojenkins.JobBuild{
 			Number: int64(buildNumber),
 		}
+
+		// the already queued build starts after the first poll
+		if options.inQueue {
+			buildNumber = 43
+		}
+
 		encoder := json.NewEncoder(w)
 		encoder.Encode(job)
 	})
@@ -208,9 +277,18 @@ func spawnJenkinsServer() *httptest.Server {
 		encoder := json.NewEncoder(w)
 		encoder.Encode(build)
 	})
-	mux.HandleFunc("/job/testJob/build", func(w http.ResponseWriter, _ *http.Request) {
-		buildNumber++
-		w.Header().Set("Location", "http://foo.bar/job/testJob/111")
+	mux.HandleFunc("/job/testJob/build", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		// another build started in the meantime, which must not be mistaken for ours
+		buildNumber += 2
+		mu.Unlock()
+
+		w.Header().Set("Location", "http://"+r.Host+"/queue/item/7/")
+		w.WriteHeader(http.StatusCreated)
+	})
+	mux.HandleFunc("/queue/item/7/api/json", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(options.queueItem))
 	})
 
 	return httptest.NewServer(mux)

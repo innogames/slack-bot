@@ -18,7 +18,12 @@ import (
 
 var locks = util.NewGroupedLogger()
 
-const progressUpdateInterval = 5 * time.Second
+const (
+	progressUpdateInterval = 5 * time.Second
+
+	// startTimeout is the max time to wait for a triggered build to leave the queue
+	startTimeout = 5 * time.Minute
+)
 
 // TriggerJenkinsJob starts a new build with given parameters
 // it will return when the job was started successfully
@@ -112,9 +117,30 @@ func startJob(ctx context.Context, jenkins Client, jobName string, jobParams Par
 
 	lastBuildID := job.Raw.LastBuild.Number
 
-	_, err = job.InvokeSimple(ctx, jobParams)
+	queueID, err := job.InvokeSimple(ctx, jobParams)
 	if err != nil {
 		return nil, err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, startTimeout)
+	defer cancel()
+
+	// follow our own queue item, so a build started by someone else in the meantime is not mistaken for ours.
+	// gojenkins returns queue ID 0 when the job was already queued, then we fall back to wait for the next build number.
+	if queueID > 0 && job.Jenkins != nil {
+		build, err := job.Jenkins.GetBuildFromQueueID(ctx, job, queueID)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("timeout waiting for job %s to start after %s", jobName, startTimeout)
+		}
+		if err != nil {
+			return nil, err
+		}
+
+		log.
+			WithField("job", jobName).
+			Infof("Queued job %s #%d", jobName, build.GetBuildNumber())
+
+		return build, nil
 	}
 
 	var newBuildID int64
@@ -122,17 +148,15 @@ func startJob(ctx context.Context, jenkins Client, jobName string, jobParams Par
 	ticker := time.NewTicker(time.Second * 1)
 	defer ticker.Stop()
 
-	maxWait := time.NewTimer(5 * time.Minute)
-	defer maxWait.Stop()
-
 	// wait until build is really running, not just queued
 outer:
 	for {
 		select {
 		case <-ctx.Done():
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return nil, fmt.Errorf("timeout waiting for job %s to start after %s", jobName, startTimeout)
+			}
 			return nil, ctx.Err()
-		case <-maxWait.C:
-			return nil, fmt.Errorf("timeout waiting for job %s to start after 5 minutes", jobName)
 		case <-ticker.C:
 			if _, err := job.Poll(ctx); err != nil {
 				log.Errorf("Error polling job: %v", err)
