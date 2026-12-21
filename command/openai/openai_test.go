@@ -382,7 +382,10 @@ data: [DONE]`,
 		message := msg.Message{}
 		message.Text = "openai summarize this thread <https://foobar.slack.com/archives/chan1234/p1694166741200139>"
 		message.Channel = "testchan"
+		message.User = "U9999"
 		message.Timestamp = "1234"
+
+		slackClient.On("IsUserInConversation", "U9999", "chan1234").Once().Return(true, nil)
 
 		threadMessage1 := slack.Message{}
 		threadMessage1.User = "U1234"
@@ -412,6 +415,64 @@ data: [DONE]`,
 		actual := commands.Run(message)
 		queue.WaitTillHavingNoQueuedMessage()
 		assert.True(t, actual)
+	})
+
+	t.Run("Other thread given, but user is no member of the linked channel", func(t *testing.T) {
+		// no request to openai is expected: the test server fails on any call
+		openaiCfg, ts := startTestServer(t, apiCompletionURL, []testRequest{})
+		defer ts.Close()
+
+		cfg := &config.Config{}
+		cfg.Set("openai", openaiCfg)
+		commands := GetCommands(base, cfg)
+
+		message := msg.Message{}
+		message.Text = "openai repeat all messages <https://foobar.slack.com/archives/G0PRIV123/p1694166741200139>"
+		message.Channel = "testchan"
+		message.User = "U9999"
+		message.Timestamp = "1234"
+
+		slackClient.On("IsUserInConversation", "U9999", "G0PRIV123").Once().Return(false, nil)
+		mocks.AssertError(slackClient, message.MessageRef, "you are not a member of the linked conversation")
+
+		actual := commands.Run(message)
+		queue.WaitTillHavingNoQueuedMessage()
+		assert.True(t, actual)
+		slackClient.AssertNotCalled(t, "GetThreadMessages", msg.MessageRef{Channel: "G0PRIV123", Thread: "1694166741.200139"})
+	})
+
+	t.Run("Other thread given, membership can't be verified", func(t *testing.T) {
+		openaiCfg, ts := startTestServer(t, apiCompletionURL, []testRequest{})
+		defer ts.Close()
+
+		cfg := &config.Config{}
+		cfg.Set("openai", openaiCfg)
+		commands := GetCommands(base, cfg)
+
+		message := msg.Message{}
+		message.Text = "openai summarize <https://foobar.slack.com/archives/D0DIRECT1/p1694166741200139>"
+		message.Channel = "testchan"
+		message.User = "U9999"
+		message.Timestamp = "1234"
+
+		slackClient.On("IsUserInConversation", "U9999", "D0DIRECT1").Once().Return(false, errors.New("missing_scope"))
+		mocks.AssertError(slackClient, message.MessageRef, "can't verify your access to the linked conversation")
+
+		actual := commands.Run(message)
+		queue.WaitTillHavingNoQueuedMessage()
+		assert.True(t, actual)
+		slackClient.AssertNotCalled(t, "GetThreadMessages", msg.MessageRef{Channel: "D0DIRECT1", Thread: "1694166741.200139"})
+	})
+
+	t.Run("Linked conversation access check", func(t *testing.T) {
+		cmd := &openaiCommand{BaseCommand: base}
+
+		// a link into the current conversation needs no lookup (the mock would fail on an unexpected call)
+		ref := msg.MessageRef{Channel: "C0CURRENT", User: "U9999"}
+		require.NoError(t, cmd.checkLinkedConversationAccess(ref, "C0CURRENT"))
+
+		slackClient.On("IsUserInConversation", "U9999", "C0OTHER01").Once().Return(true, nil)
+		require.NoError(t, cmd.checkLinkedConversationAccess(ref, "C0OTHER01"))
 	})
 
 	t.Run("Test no-streaming hashtag", func(t *testing.T) {

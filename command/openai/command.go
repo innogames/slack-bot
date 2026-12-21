@@ -2,6 +2,7 @@ package openai
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -152,6 +153,11 @@ func (c *openaiCommand) startConversation(message msg.Ref, text string) bool {
 			Channel: link[2],
 			Thread:  link[3][0:10] + "." + link[3][10:],
 		}
+		if err := c.checkLinkedConversationAccess(message, relatedMessage.Channel); err != nil {
+			c.ReplyError(message, err)
+			return true
+		}
+
 		threadMessages, err := c.GetThreadMessages(relatedMessage)
 		if err != nil {
 			c.ReplyError(message, fmt.Errorf("can't load thread messages: %w", err))
@@ -177,6 +183,26 @@ func (c *openaiCommand) startConversation(message msg.Ref, text string) bool {
 
 	c.callAndStore(messageHistory, storageIdentifier, message, cleanText, hashtagOptions)
 	return true
+}
+
+// checkLinkedConversationAccess makes sure the requesting user is a member of the linked conversation.
+// The thread gets fetched with the bot token, so without this check any user could read private channels
+// or the DMs of other users with the bot. Links into the current conversation need no check.
+func (c *openaiCommand) checkLinkedConversationAccess(message msg.Ref, channel string) error {
+	if channel == message.GetChannel() {
+		return nil
+	}
+
+	isMember, err := c.IsUserInConversation(message.GetUser(), channel)
+	if err != nil {
+		log.Warnf("openai: can't check membership of user %s in %s: %s", message.GetUser(), channel, err)
+		return errors.New("can't verify your access to the linked conversation")
+	}
+	if !isMember {
+		return errors.New("you are not a member of the linked conversation")
+	}
+
+	return nil
 }
 
 // bot function which is called when the user replied in a openai/chatgpt thread
