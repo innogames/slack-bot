@@ -11,8 +11,8 @@ github.com/beorn7/perks v0.0.0-20180321164747-3a771d992973/go.mod h1:Dwedo/Wpr24
 github.com/beorn7/perks v1.0.0/go.mod h1:KWe93zE9D1o94FZ5RNwFwVgaQK1VOXiVxmqh+CedLV8=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
 github.com/beorn7/perks v1.0.1/go.mod h1:G2ZrVWU2WbWT9wwq4/hrbKbnv/1ERSJQ0ibhJ6rlkpw=
-github.com/bndr/gojenkins v1.3.0 h1:lsldrF+tqTcKGd8bsapVEWB1EnqKNYZvMRwg1fAYM1k=
-github.com/bndr/gojenkins v1.3.0/go.mod h1:N8A6exMWRFukI9HbRxCeB5iHpQmgoqFl15lBYa0HrdY=
+github.com/bndr/gojenkins v1.4.0 h1:b9t8QvB84qlEumjc0f7VG8oXXrK+1PFb9QGoiMDtN1w=
+github.com/bndr/gojenkins v1.4.0/go.mod h1:N8A6exMWRFukI9HbRxCeB5iHpQmgoqFl15lBYa0HrdY=
 github.com/bsm/ginkgo/v2 v2.12.0 h1:Ny8MWAHyOepLGlLKYmXG4IEkioBysk6GpaRTLC8zwWs=
 github.com/bsm/ginkgo/v2 v2.12.0/go.mod h1:SwYbGRRDovPVboqFv0tPTcG1sN61LM1Z4ARdbAV9g4c=
 github.com/bsm/gomega v1.27.10 h1:yeMWxP2pV2fG3FgAODIY8EiRE3dy0aeFYt4l7wh6yKA=
