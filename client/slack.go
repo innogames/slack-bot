@@ -5,6 +5,7 @@ package client
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 
@@ -117,6 +118,9 @@ type SlackClient interface {
 
 	// GetThreadMessages loads message from a given thread
 	GetThreadMessages(ref msg.Ref) ([]slack.Message, error)
+
+	// IsUserInConversation checks if the user is a member of the given channel/DM, using the "conversations.members" API
+	IsUserInConversation(userID string, channelID string) (bool, error)
 
 	// GetUserPresence returns the current presence of a user, using the "users.getPresence" API
 	GetUserPresence(user string) (*slack.UserPresence, error)
@@ -330,6 +334,32 @@ func (s *Slack) GetThreadMessages(ref msg.Ref) ([]slack.Message, error) {
 	}
 
 	return allMessages, nil
+}
+
+// IsUserInConversation checks if the user is a member of the given channel/DM, using the "conversations.members" API.
+// Private channels and DMs need the "groups:read", "im:read" and "mpim:read" scopes, otherwise an error is returned.
+func (s *Slack) IsUserInConversation(userID string, channelID string) (bool, error) {
+	if userID == "" {
+		return false, nil
+	}
+
+	params := &slack.GetUsersInConversationParameters{
+		ChannelID: channelID,
+		Limit:     1000,
+	}
+	for {
+		members, cursor, err := s.GetUsersInConversation(params)
+		if err != nil {
+			return false, err
+		}
+		if slices.Contains(members, userID) {
+			return true, nil
+		}
+		if cursor == "" {
+			return false, nil
+		}
+		params.Cursor = cursor
+	}
 }
 
 // GetUserPresence returns the current presence of a user, using the "users.getPresence" API

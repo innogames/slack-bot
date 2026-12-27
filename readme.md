@@ -46,11 +46,14 @@ oauth_config:
       - app_mentions:read
       - channels:read
       - channels:history
+      - groups:read
       - groups:history
       - chat:write
       - im:history
+      - im:read
       - im:write
       - mpim:history
+      - mpim:read
       - reactions:read
       - reactions:write
       - users:read
